@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SyncLeet</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="condensation-background" aria-hidden="true"><canvas></canvas></div>
+  <main class="popup-shell">
+    <header class="brand">
+      <img class="brand-logo" src="logo.svg" alt="">
+      <div>
+        <h1>SyncLeet</h1>
+        <p class="eyebrow">LeetCode to GitHub</p>
+      </div>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch theme">
+        <span class="theme-icon" aria-hidden="true">☾</span>
+        <span class="theme-label">Dark mode</span>
+      </button>
+    </header>
+    <section class="status-card">
+      <span class="status-dot" aria-hidden="true"></span>
+      <div>
+        <strong>Sync status</strong>
+        <div id="status" class="status">Loading…</div>
+      </div>
+    </section>
+    <p class="muted">Accepted solutions are copied to your configured repository automatically.</p>
+    <button id="options" class="primary-button">Open settings <span aria-hidden="true">→</span></button>
+  </main>
+  <script src="condensation.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
