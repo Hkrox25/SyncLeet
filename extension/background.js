@@ -38,6 +38,17 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "leetcodeGraphql") {
+    if (!sender.url || new URL(sender.url).origin !== "https://leetcode.com") {
+      sendResponse({ error: "LeetCode requests must come from LeetCode." });
+      return false;
+    }
+    leetCodeGraphql(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ error: error.message }));
+    return true;
+  }
+
   if (message?.type === "acceptedSubmission") {
     if (!sender.url || !new URL(sender.url).hostname.endsWith("leetcode.com")) {
       sendResponse({ ok: false, error: "Submission messages must come from LeetCode." });
@@ -67,6 +78,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(await chrome.storage.local.get(DEFAULT_SETTINGS)) };
+}
+
+async function leetCodeGraphql({ query, variables, csrfToken }) {
+  if (typeof query !== "string" || query.length > 10000) {
+    throw new Error("Invalid LeetCode GraphQL query.");
+  }
+  if (typeof csrfToken !== "string" || csrfToken.length > 500) {
+    throw new Error("Invalid LeetCode CSRF token.");
+  }
+
+  const response = await fetch("https://leetcode.com/graphql/", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      ...(csrfToken ? { "X-CSRFToken": csrfToken } : {})
+    },
+    body: JSON.stringify({ query, variables })
+  });
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    if (!response.ok) throw new Error(`LeetCode request failed (${response.status})`);
+    throw new Error("LeetCode returned an invalid response.");
+  }
+  return { ok: response.ok, status: response.status, result };
 }
 
 async function getStatus() {

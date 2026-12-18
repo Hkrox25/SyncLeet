@@ -193,27 +193,17 @@ function isLeetCodePage() {
 }
 
 async function leetCodeQuery(query, variables = {}) {
-  const csrfToken = getCsrfToken();
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json"
-  };
-  if (csrfToken) headers["X-CSRFToken"] = csrfToken;
-
-  const response = await fetch("https://leetcode.com/graphql", {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify({ query, variables })
+  const response = await chrome.runtime.sendMessage({
+    type: "leetcodeGraphql",
+    query,
+    variables,
+    csrfToken: getCsrfToken()
   });
-
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    if (!response.ok) throw new Error(`LeetCode request failed (${response.status})`);
-    throw new Error("LeetCode returned an invalid response.");
+  if (response?.error) throw new Error(response.error);
+  if (!response || typeof response.ok !== "boolean") {
+    throw new Error("The extension could not complete the LeetCode request.");
   }
+  const result = response.result;
   if (!result || typeof result !== "object") {
     throw new Error("LeetCode returned an unexpected response.");
   }

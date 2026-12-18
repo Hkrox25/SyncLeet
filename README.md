@@ -124,7 +124,7 @@ LeetCode can change its GraphQL schema or frontend behavior. If accepted submiss
 
 - **Connection test fails:** verify the owner, repository, branch, and that the fine-grained token is restricted to the repository with `Contents: Read and write`.
 - **History catch-up is not progressing:** keep an authenticated LeetCode tab open and check the popup for the current error or scan progress.
-- **LeetCode request fails:** make sure you are signed in, allow LeetCode cookies, reload the SyncLeet extension, then reload the LeetCode tab. The extension includes LeetCode's CSRF cookie with GraphQL requests and shows the returned error in the popup.
+- **LeetCode request fails:** make sure you are signed in, allow LeetCode cookies, reload the SyncLeet extension, then reload the LeetCode tab. GraphQL requests are sent by the extension service worker using the authenticated page's CSRF cookie; the returned error is shown in the popup.
 - **A solution is duplicated:** check that only one copy of SyncLeet is loaded in your browser's extensions page. Identical normalized code is deduplicated; semantically equivalent code with a different structure may be saved as another version.
 
 ## Before publishing
