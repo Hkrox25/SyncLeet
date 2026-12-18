@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "SyncLeet",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Securely sync accepted LeetCode solutions to a GitHub repository.",
   "permissions": [
-    "storage"
+    "storage",
+    "scripting"
   ],
   "host_permissions": [
     "https://leetcode.com/*",

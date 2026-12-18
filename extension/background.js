@@ -39,18 +39,18 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "leetcodeGraphql") {
-    if (!sender.url || new URL(sender.url).origin !== "https://leetcode.com") {
+    if (!isLeetCodeUrl(sender.url)) {
       sendResponse({ error: "LeetCode requests must come from LeetCode." });
       return false;
     }
-    leetCodeGraphql(message)
+    leetCodeGraphql(message, sender.tab?.id)
       .then(sendResponse)
       .catch((error) => sendResponse({ error: error.message }));
     return true;
   }
 
   if (message?.type === "acceptedSubmission") {
-    if (!sender.url || !new URL(sender.url).hostname.endsWith("leetcode.com")) {
+    if (!isLeetCodeUrl(sender.url)) {
       sendResponse({ ok: false, error: "Submission messages must come from LeetCode." });
       return false;
     }
@@ -76,37 +76,66 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
+function isLeetCodeUrl(value) {
+  if (typeof value !== "string") return false;
+  try {
+    return new URL(value).origin === "https://leetcode.com";
+  } catch {
+    return false;
+  }
+}
+
 async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(await chrome.storage.local.get(DEFAULT_SETTINGS)) };
 }
 
-async function leetCodeGraphql({ query, variables, csrfToken }) {
+async function leetCodeGraphql({ query, variables, csrfToken }, tabId) {
   if (typeof query !== "string" || query.length > 10000) {
     throw new Error("Invalid LeetCode GraphQL query.");
   }
   if (typeof csrfToken !== "string" || csrfToken.length > 500) {
     throw new Error("Invalid LeetCode CSRF token.");
   }
-
-  const response = await fetch("https://leetcode.com/graphql/", {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      ...(csrfToken ? { "X-CSRFToken": csrfToken } : {})
-    },
-    body: JSON.stringify({ query, variables })
-  });
-
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    if (!response.ok) throw new Error(`LeetCode request failed (${response.status})`);
-    throw new Error("LeetCode returned an invalid response.");
+  if (!Number.isInteger(tabId)) {
+    throw new Error("The LeetCode tab is no longer available.");
   }
-  return { ok: response.ok, status: response.status, result };
+
+  const [execution] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: "MAIN",
+    func: async ({ query, variables, csrfToken }) => {
+      const response = await fetch("/graphql/", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(csrfToken ? { "X-CSRFToken": csrfToken } : {})
+        },
+        body: JSON.stringify({ query, variables })
+      });
+
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        return {
+          ok: false,
+          status: response.status,
+          result: { message: "LeetCode returned an invalid response." }
+        };
+      }
+      return { ok: response.ok, status: response.status, result };
+    },
+    args: [{ query, variables, csrfToken }]
+  });
+  if (execution?.error) {
+    throw new Error(execution.error.message || "The LeetCode page request failed.");
+  }
+  if (!execution?.result) {
+    throw new Error("LeetCode did not return a GraphQL response.");
+  }
+  return execution.result;
 }
 
 async function getStatus() {
@@ -125,7 +154,11 @@ async function getStatus() {
 async function testConnection() {
   const settings = await getSettings();
   validateSettings(settings);
-  const response = await githubRequest(`/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}`);
+  const response = await githubRequest(
+    `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}`,
+    {},
+    settings
+  );
   if (!response.ok) {
     throw new Error(await githubError(response));
   }
@@ -235,7 +268,9 @@ async function syncReadme(settings, folder, submission) {
 
 async function getGitHubFile(settings, path) {
   const response = await githubRequest(
-    `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}?ref=${encodeURIComponent(settings.branch)}`
+    `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}?ref=${encodeURIComponent(settings.branch)}`,
+    {},
+    settings
   );
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await githubError(response));
@@ -262,19 +297,20 @@ async function writeGitHubFile(settings, path, content, message, existing) {
         branch: settings.branch,
         ...(existing ? { sha: existing.sha } : {})
       })
-    }
+    },
+    settings
   );
   if (!response.ok) throw new Error(await githubError(response));
 }
 
-async function githubRequest(path, options = {}) {
-  const settings = await getSettings();
+async function githubRequest(path, options = {}, settings = null) {
+  const requestSettings = settings || await getSettings();
   return fetch(`https://api.github.com${path}`, {
     ...options,
     headers: {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      Authorization: `Bearer ${settings.token}`,
+      Authorization: `Bearer ${requestSettings.token}`,
       ...(options.headers || {})
     }
   });
@@ -310,7 +346,8 @@ function validateSettings(settings) {
 }
 
 function validateSubmission(submission) {
-  if (!Number.isInteger(Number(submission.id)) || !submission.title || !submission.code || !submission.lang) {
+  if (!submission || typeof submission !== "object" ||
+      !Number.isInteger(Number(submission.id)) || !submission.title || !submission.code || !submission.lang) {
     throw new Error("The accepted submission data is incomplete.");
   }
 }

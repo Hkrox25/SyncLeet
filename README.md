@@ -19,7 +19,7 @@ LeetSync is a widely used solution for this workflow. SyncLeet follows the same 
 
 - **Security-first by default:** SyncLeet is designed around a fine-grained token that can be limited to one repository.
 - **No companion backend:** The extension has no SyncLeet server, database, analytics service, or account system. GitHub receives the solution directly from the browser.
-- **Minimal permissions:** The extension requests storage plus access only to LeetCode and the GitHub API needed for syncing.
+- **Minimal permissions:** The extension requests local storage, scripting to run authenticated GraphQL requests in the LeetCode page, and access only to LeetCode and the GitHub API.
 - **Lightweight and transparent:** There is no build system, framework, or runtime service to operate. The complete extension is small and straightforward to inspect.
 - **Your repository, your structure:** Choose your GitHub owner, repository, branch, language organization, and optional metadata README behavior.
 - **No LeetCode credentials:** SyncLeet relies on the authenticated LeetCode session already open in the browser and never asks for a LeetCode password.
@@ -113,7 +113,7 @@ When you change any extension files, return to `chrome://extensions` and click t
 - No SyncLeet server, database, analytics, or LeetCode password is used.
 - LeetCode requests use the existing authenticated page session and stay in the browser.
 - The GitHub token is stored in Chrome extension storage and requests are sent only to `api.github.com`.
-- The extension requests only `storage`, LeetCode, and GitHub API access.
+- The extension uses `storage`, `scripting` for same-origin LeetCode GraphQL requests, and host access to LeetCode and the GitHub API.
 - Submission IDs and history-scan progress are remembered locally so catch-up can resume.
 - Stable solution fingerprints prevent duplicate solution files in the selected GitHub repository.
 - Only accepted submissions are sent to GitHub.
@@ -124,7 +124,7 @@ LeetCode can change its GraphQL schema or frontend behavior. If accepted submiss
 
 - **Connection test fails:** verify the owner, repository, branch, and that the fine-grained token is restricted to the repository with `Contents: Read and write`.
 - **History catch-up is not progressing:** keep an authenticated LeetCode tab open and check the popup for the current error or scan progress.
-- **LeetCode request fails:** make sure you are signed in, allow LeetCode cookies, reload the SyncLeet extension, then reload the LeetCode tab. GraphQL requests are sent by the extension service worker using the authenticated page's CSRF cookie; the returned error is shown in the popup.
+- **LeetCode request fails:** make sure you are signed in, allow LeetCode cookies, reload the SyncLeet extension, then reload the LeetCode tab. The extension service worker runs GraphQL requests in the LeetCode page context so its same-origin and CSRF checks succeed; returned errors are shown in the popup.
 - **A solution is duplicated:** check that only one copy of SyncLeet is loaded in your browser's extensions page. Identical normalized code is deduplicated; semantically equivalent code with a different structure may be saved as another version.
 
 ## Before publishing

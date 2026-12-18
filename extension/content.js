@@ -1,4 +1,5 @@
 const POLL_INTERVAL = 5000;
+const MAX_ERROR_BACKOFF = 300000;
 const HISTORY_PAGE_SIZE = 20;
 const MAX_ACCEPTED_PER_POLL = 3;
 const HISTORY_QUERY = `
@@ -9,7 +10,9 @@ const HISTORY_QUERY = `
         id
         title
         titleSlug
-        lang
+        lang {
+          name
+        }
         timestamp
         statusDisplay
       }
@@ -20,7 +23,6 @@ const DETAIL_QUERY = `
   query SubmissionDetail($submissionId: Int!) {
     submissionDetails(submissionId: $submissionId) {
       code
-      lang
       question {
         title
         titleSlug
@@ -32,13 +34,16 @@ const DETAIL_QUERY = `
 `;
 
 let polling = false;
+let nextAttemptAt = 0;
+let consecutiveFailures = 0;
+let lastReportedError = "";
 const processedSubmissionIds = new Set();
 
 setInterval(checkForAcceptedSubmissions, POLL_INTERVAL);
 checkForAcceptedSubmissions();
 
 async function checkForAcceptedSubmissions() {
-  if (polling || !isLeetCodePage()) return;
+  if (polling || Date.now() < nextAttemptAt || !isLeetCodePage()) return;
   polling = true;
   try {
     const stored = await chrome.storage.local.get([
@@ -112,24 +117,29 @@ async function checkForAcceptedSubmissions() {
           throw new Error(`LeetCode did not return code for accepted submission ${submissionId}.`);
         }
         const question = submissionDetail.question || {};
+        const language = typeof submission.lang === "string"
+          ? submission.lang
+          : submission.lang?.name;
+        if (typeof language !== "string" || !language) {
+          throw new Error(`LeetCode did not return a language for accepted submission ${submissionId}.`);
+        }
         const result = await chrome.runtime.sendMessage({
           type: "acceptedSubmission",
           submission: {
             ...submission,
             ...question,
+            lang: language,
             code: submissionDetail.code,
-            timestamp: submission.timestamp
-              ? new Date(Number(submission.timestamp) * 1000).toISOString()
-              : new Date().toISOString()
+            timestamp: submissionTimestamp(submission.timestamp)
           }
         });
         if (result?.skipped) {
           await chrome.storage.local.set({
-              historyScanOffset: offset,
-              historyScanIndex: index,
-              historyScanBoundaryId: boundaryId,
-              historyScanTopId: topId,
-              historyProgress: { scanned: offset + index, paused: true }
+            historyScanOffset: offset,
+            historyScanIndex: index,
+            historyScanBoundaryId: boundaryId,
+            historyScanTopId: topId,
+            historyProgress: { scanned: offset + index, paused: true }
           });
           return;
         }
@@ -165,8 +175,7 @@ async function checkForAcceptedSubmissions() {
         historyScanIndex: 0,
         historyScanBoundaryId: completedBoundary,
         historyScanTopId: null,
-        historyProgress: null,
-        lastError: null
+        historyProgress: null
       });
     } else {
       const nextOffset = offset + page.submissions.length;
@@ -178,13 +187,38 @@ async function checkForAcceptedSubmissions() {
         historyProgress: { scanned: nextOffset, paused: false }
       });
     }
+    consecutiveFailures = 0;
+    nextAttemptAt = 0;
+    lastReportedError = "";
+    await chrome.storage.local.set({ lastError: null });
   } catch (error) {
     if (error?.message?.includes("Extension context invalidated")) return;
-    await chrome.storage.local.set({ lastError: error.message });
-    console.warn("SyncLeet could not inspect submission history:", error.message);
+    const message = error?.message || String(error);
+    consecutiveFailures++;
+    const backoff = Math.min(
+      POLL_INTERVAL * (2 ** Math.min(consecutiveFailures, 6)),
+      MAX_ERROR_BACKOFF
+    );
+    nextAttemptAt = Date.now() + backoff;
+    await chrome.storage.local.set({ lastError: message });
+    if (message !== lastReportedError) {
+      console.warn("SyncLeet could not inspect submission history:", message);
+      lastReportedError = message;
+    }
   } finally {
     polling = false;
   }
+}
+
+function submissionTimestamp(value) {
+  if (value === undefined || value === null || value === "") {
+    return new Date().toISOString();
+  }
+  const numeric = Number(value);
+  const date = Number.isFinite(numeric) && String(value).trim() !== ""
+    ? new Date(numeric < 1e12 ? numeric * 1000 : numeric)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
 }
 
 function isLeetCodePage() {
