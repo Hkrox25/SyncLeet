@@ -2,10 +2,13 @@ const form = document.querySelector("#settings");
 const message = document.querySelector("#message");
 const themeToggle = document.querySelector("#theme-toggle");
 
-chrome.storage.local.get(["owner", "repo", "branch", "token", "autoSync", "includeReadme", "theme"], (settings) => {
+chrome.storage.local.get(["owner", "repo", "branch", "token", "autoSync", "includeReadme", "organization", "theme"], (settings) => {
   applyTheme(settings.theme);
   for (const field of ["owner", "repo", "branch", "token"]) {
     if (settings[field] !== undefined) form.elements[field].value = settings[field];
+  }
+  if (settings.organization !== undefined) {
+    form.elements.organization.value = settings.organization;
   }
   for (const field of ["autoSync", "includeReadme"]) {
     if (settings[field] !== undefined) form.elements[field].checked = settings[field];
@@ -27,7 +30,8 @@ form.addEventListener("submit", (event) => {
     branch: form.elements.branch.value.trim(),
     token: form.elements.token.value.trim(),
     autoSync: form.elements.autoSync.checked,
-    includeReadme: form.elements.includeReadme.checked
+    includeReadme: form.elements.includeReadme.checked,
+    organization: form.elements.organization.value
   };
   if (!settings.owner || !settings.repo || !settings.branch || !settings.token) {
     showMessage("Complete all GitHub fields before saving.", false);

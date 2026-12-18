@@ -9,6 +9,10 @@ chrome.runtime.sendMessage({ type: "getStatus" }, (result) => {
   }
   if (result?.lastError) {
     status.textContent = `Error: ${result.lastError}`;
+  } else if (result?.historyProgress) {
+    status.textContent = result.historyProgress.paused
+      ? `Catch-up paused at ${result.historyProgress.scanned} submissions`
+      : `Catching up: ${result.historyProgress.scanned} submissions scanned`;
   } else if (result?.lastSync) {
     status.textContent = `Last synced: ${result.lastSync.title}`;
   } else {

@@ -4,7 +4,8 @@ const DEFAULT_SETTINGS = {
   branch: "main",
   token: "",
   autoSync: true,
-  includeReadme: true
+  includeReadme: true,
+  organization: "difficulty"
 };
 
 const LANGUAGE_EXTENSIONS = {
@@ -29,7 +30,7 @@ const LANGUAGE_EXTENSIONS = {
   sql: "sql"
 };
 
-const syncingSubmissionIds = new Set();
+const syncingSubmissionIds = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   const current = await chrome.storage.local.get(DEFAULT_SETTINGS);
@@ -69,8 +70,16 @@ async function getSettings() {
 }
 
 async function getStatus() {
-  const { lastSync, lastError } = await chrome.storage.local.get(["lastSync", "lastError"]);
-  return { lastSync: lastSync || null, lastError: lastError || null };
+  const { lastSync, lastError, historyProgress } = await chrome.storage.local.get([
+    "lastSync",
+    "lastError",
+    "historyProgress"
+  ]);
+  return {
+    lastSync: lastSync || null,
+    lastError: lastError || null,
+    historyProgress: historyProgress || null
+  };
 }
 
 async function testConnection() {
@@ -91,63 +100,78 @@ async function syncSubmission(submission, { automatic }) {
   validateSettings(settings);
   validateSubmission(submission);
   const submissionId = String(submission.id);
-  if (syncingSubmissionIds.has(submissionId)) {
+  if (syncingSubmissionIds.has(submissionId)) return syncingSubmissionIds.get(submissionId);
+
+  const syncing = performSubmissionSync(settings, submission, submissionId);
+  syncingSubmissionIds.set(submissionId, syncing);
+  try {
+    return await syncing;
+  } finally {
+    if (syncingSubmissionIds.get(submissionId) === syncing) syncingSubmissionIds.delete(submissionId);
+  }
+}
+
+async function performSubmissionSync(settings, submission, submissionId) {
+  const seen = (await chrome.storage.local.get("syncedSubmissionIds")).syncedSubmissionIds || [];
+  if (seen.includes(submissionId)) {
     return { ok: true, duplicate: true };
   }
-  syncingSubmissionIds.add(submissionId);
 
-  try {
-    const seen = (await chrome.storage.local.get("syncedSubmissionIds")).syncedSubmissionIds || [];
-    if (seen.includes(submissionId)) {
-      return { ok: true, duplicate: true };
+  const folder = submissionDirectory(settings, submission);
+  const extension = LANGUAGE_EXTENSIONS[String(submission.lang).toLowerCase()] || "txt";
+  const content = `${submission.code.trim()}\n`;
+  const fingerprint = await solutionFingerprint(content, submission.lang);
+  const basePath = `${folder}/solution.${extension}`;
+  const baseFile = await getGitHubFile(settings, basePath);
+  let path = basePath;
+  let existing;
+
+  if (baseFile) {
+    if (await solutionFingerprint(decodeGitHubContent(baseFile), submission.lang) === fingerprint) {
+      if (settings.includeReadme) await syncReadme(settings, folder, submission);
+      await markSubmissionSynced(submission, basePath, seen);
+      return { ok: true, duplicate: true, path: basePath };
     }
 
-    const problemFolder = problemDirectory(submission);
-    const folder = `${difficultyFolder(submission.difficulty)}/${problemFolder}`;
-    const extension = LANGUAGE_EXTENSIONS[String(submission.lang).toLowerCase()] || "txt";
-    const path = `${folder}/solution.${extension}`;
-    const content = `${submission.code.trim()}\n`;
-
-    const existing = await githubRequest(
-      `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}?ref=${encodeURIComponent(settings.branch)}`
-    );
-    let sha;
-    if (existing.ok) {
-      sha = (await existing.json()).sha;
-    } else if (existing.status !== 404) {
-      throw new Error(await githubError(existing));
+    path = `${folder}/solution-v2-${fingerprint.slice(0, 16)}.${extension}`;
+    existing = await getGitHubFile(settings, path);
+    if (existing && await solutionFingerprint(decodeGitHubContent(existing), submission.lang) !== fingerprint) {
+      path = `${folder}/solution-v2-${fingerprint}.${extension}`;
+      existing = await getGitHubFile(settings, path);
     }
-
-    const saved = await githubRequest(
-      `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}`,
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          message: `${sha ? "Update" : "Add"} ${submission.title} (${submission.lang})`,
-          content: encodeBase64(content),
-          branch: settings.branch,
-          ...(sha ? { sha } : {})
-        })
+    if (existing) {
+      if (await solutionFingerprint(decodeGitHubContent(existing), submission.lang) !== fingerprint) {
+        throw new Error("A solution fingerprint collision prevented saving this approach.");
       }
-    );
-    if (!saved.ok) {
-      throw new Error(await githubError(saved));
+      if (settings.includeReadme) await syncReadme(settings, folder, submission);
+      await markSubmissionSynced(submission, path, seen);
+      return { ok: true, duplicate: true, path };
     }
-
-    if (settings.includeReadme) {
-      await syncReadme(settings, folder, submission);
-    }
-
-    const nextSeen = [...seen, submissionId].slice(-500);
-    await chrome.storage.local.set({
-      syncedSubmissionIds: nextSeen,
-      lastSync: { title: submission.title, path, at: new Date().toISOString() },
-      lastError: null
-    });
-    return { ok: true, path };
-  } finally {
-    syncingSubmissionIds.delete(submissionId);
   }
+
+  await writeGitHubFile(
+    settings,
+    path,
+    content,
+    `${existing ? "Update" : "Add"} ${submission.title} (${submission.lang})`,
+    existing
+  );
+
+  if (settings.includeReadme) {
+    await syncReadme(settings, folder, submission);
+  }
+
+  await markSubmissionSynced(submission, path, seen);
+  return { ok: true, path };
+}
+
+async function markSubmissionSynced(submission, path, seen) {
+  const submissionId = String(submission.id);
+  await chrome.storage.local.set({
+    syncedSubmissionIds: seen.includes(submissionId) ? seen : [...seen, submissionId].slice(-500),
+    lastSync: { title: submission.title, path, at: new Date().toISOString() },
+    lastError: null
+  });
 }
 
 async function syncReadme(settings, folder, submission) {
@@ -158,28 +182,49 @@ async function syncReadme(settings, folder, submission) {
     `- **Language:** ${submission.lang}\n` +
     `- **LeetCode:** https://leetcode.com/problems/${encodeURIComponent(submission.titleSlug || slugify(submission.title))}/\n` +
     `- **Accepted:** ${submission.timestamp || new Date().toISOString()}\n`;
-  const existing = await githubRequest(
+  const existing = await getGitHubFile(settings, path);
+  if (existing && decodeGitHubContent(existing) === text) return;
+  await writeGitHubFile(
+    settings,
+    path,
+    text,
+    `${existing ? "Update" : "Add"} metadata for ${submission.title}`,
+    existing
+  );
+}
+
+async function getGitHubFile(settings, path) {
+  const response = await githubRequest(
     `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}?ref=${encodeURIComponent(settings.branch)}`
   );
-  let sha;
-  if (existing.ok) {
-    sha = (await existing.json()).sha;
-  } else if (existing.status !== 404) {
-    throw new Error(await githubError(existing));
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await githubError(response));
+  return response.json();
+}
+
+function decodeGitHubContent(file) {
+  if (file.encoding !== "base64" || typeof file.content !== "string") {
+    throw new Error("GitHub did not return readable file content.");
   }
-  const saved = await githubRequest(
+  const binary = atob(file.content.replace(/\s/g, ""));
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+async function writeGitHubFile(settings, path, content, message, existing) {
+  const response = await githubRequest(
     `/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/contents/${githubPath(path)}`,
     {
       method: "PUT",
       body: JSON.stringify({
-        message: `${sha ? "Update" : "Add"} metadata for ${submission.title}`,
-        content: encodeBase64(text),
+        message,
+        content: encodeBase64(content),
         branch: settings.branch,
-        ...(sha ? { sha } : {})
+        ...(existing ? { sha: existing.sha } : {})
       })
     }
   );
-  if (!saved.ok) throw new Error(await githubError(saved));
+  if (!response.ok) throw new Error(await githubError(response));
 }
 
 async function githubRequest(path, options = {}) {
@@ -219,6 +264,9 @@ function validateSettings(settings) {
   if (!settings.token || settings.token.length < 20) {
     throw new Error("Enter a fine-grained GitHub token.");
   }
+  if (!["difficulty", "language"].includes(settings.organization)) {
+    throw new Error("Choose a supported file organization.");
+  }
 }
 
 function validateSubmission(submission) {
@@ -246,8 +294,134 @@ function problemDirectory(submission) {
   return /^\d+$/.test(number) ? `${number}-${slug}` : slug;
 }
 
+function submissionDirectory(settings, submission) {
+  const problem = problemDirectory(submission);
+  const difficulty = difficultyFolder(submission.difficulty);
+  if (settings.organization === "language") {
+    return `${slugify(submission.lang)}/${difficulty}/${problem}`;
+  }
+  return `${difficulty}/${problem}`;
+}
+
 function githubPath(value) {
   return value.split("/").map(encodeURIComponent).join("/");
+}
+
+const CODE_KEYWORDS = new Set(
+  "if else elif for while do switch case default break continue return yield throw try catch finally class struct enum interface extends implements import from as namespace using new delete this self super static const let var function def lambda async await public private protected internal virtual override abstract void null none nil true false and or not in is instanceof typeof sizeof auto int long short byte char bool boolean float double unsigned signed".split(" ")
+);
+const SLASH_COMMENT_LANGUAGES = new Set([
+  "java", "javascript", "typescript", "cpp", "c++", "c", "csharp", "kotlin",
+  "rust", "go", "php", "scala", "dart", "swift"
+]);
+const HASH_COMMENT_LANGUAGES = new Set(["python", "python3", "ruby", "shell", "sh"]);
+const CODE_OPERATORS = [
+  ">>>=", "===", "!==", "**=", ">>=", "<<=", ">>>", "=>", "->", "::", "==", "!=",
+  "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "**", "<<", ">>",
+  "&=", "|=", "^=", "??", "?.", "...", "//"
+];
+
+async function solutionFingerprint(code, language) {
+  const canonical = canonicalizeSolution(code, language);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function canonicalizeSolution(code, language) {
+  const source = String(code).replace(/\r\n?/g, "\n");
+  const normalizedLanguage = String(language || "").toLowerCase();
+  const tokens = [];
+  const identifierNames = new Map();
+  let index = 0;
+
+  while (index < source.length) {
+    const character = source[index];
+    if (/\s/.test(character)) {
+      index++;
+      continue;
+    }
+    if (source.startsWith("/*", index)) {
+      const end = source.indexOf("*/", index + 2);
+      index = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    if (SLASH_COMMENT_LANGUAGES.has(normalizedLanguage) && source.startsWith("//", index)) {
+      index = skipLine(source, index + 2);
+      continue;
+    }
+    if (normalizedLanguage === "sql" && source.startsWith("--", index)) {
+      index = skipLine(source, index + 2);
+      continue;
+    }
+    if (HASH_COMMENT_LANGUAGES.has(normalizedLanguage) && character === "#") {
+      index = skipLine(source, index + 1);
+      continue;
+    }
+    if (character === "'" || character === '"' || character === "`") {
+      const start = index;
+      index = skipQuoted(source, index, character);
+      tokens.push(`literal:${source.slice(start, index)}`);
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(character)) {
+      const start = index++;
+      while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
+      const identifier = source.slice(start, index);
+      const lower = identifier.toLowerCase();
+      const next = nextNonWhitespace(source, index);
+      const previous = tokens[tokens.length - 1];
+      if (CODE_KEYWORDS.has(lower)) {
+        tokens.push(`keyword:${lower}`);
+      } else if (next === "(" || previous === "." || previous === "->" || previous === "::") {
+        tokens.push(`name:${identifier}`);
+      } else {
+        if (!identifierNames.has(identifier)) {
+          identifierNames.set(identifier, `variable:${identifierNames.size}`);
+        }
+        tokens.push(identifierNames.get(identifier));
+      }
+      continue;
+    }
+    if (/[0-9]/.test(character)) {
+      const start = index;
+      index++;
+      while (index < source.length && /[A-Za-z0-9_.]/.test(source[index])) index++;
+      tokens.push(`literal:${source.slice(start, index)}`);
+      continue;
+    }
+    const operator = CODE_OPERATORS.find((candidate) => source.startsWith(candidate, index));
+    const token = operator || character;
+    tokens.push(token);
+    index += token.length;
+  }
+
+  return JSON.stringify(tokens);
+}
+
+function skipLine(source, index) {
+  const end = source.indexOf("\n", index);
+  return end < 0 ? source.length : end + 1;
+}
+
+function skipQuoted(source, index, quote) {
+  const tripleQuoted = source.startsWith(quote.repeat(3), index);
+  const delimiter = tripleQuoted ? quote.repeat(3) : quote;
+  index += delimiter.length;
+  while (index < source.length) {
+    if (source[index] === "\\") {
+      index += 2;
+    } else if (source.startsWith(delimiter, index)) {
+      return index + delimiter.length;
+    } else {
+      index++;
+    }
+  }
+  return index;
+}
+
+function nextNonWhitespace(source, index) {
+  while (index < source.length && /\s/.test(source[index])) index++;
+  return source[index] || "";
 }
 
 function encodeBase64(value) {

@@ -45,6 +45,13 @@
           <input name="token" type="password" autocomplete="new-password" placeholder="github_pat_..." required>
           <span class="field-help">Requires <strong>Contents: Read and write</strong> access to this repository.</span>
         </label>
+        <label>File organization
+          <select name="organization">
+            <option value="difficulty">Difficulty / problem</option>
+            <option value="language">Language / difficulty / problem</option>
+          </select>
+          <span class="field-help">Distinct solution approaches are saved as versioned files; equivalent fingerprints are not added again.</span>
+        </label>
         <div class="preferences">
           <p class="label-title">Preferences</p>
           <label class="check"><input name="autoSync" type="checkbox" checked><span><strong>Automatically sync accepted submissions</strong><small>Push solutions as soon as LeetCode marks them accepted.</small></span></label>

@@ -21,7 +21,7 @@ body {
   color: #182230;
 }
 
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { cursor: pointer; }
 
 .condensation-background {
@@ -262,18 +262,36 @@ input:not([type="checkbox"]) {
   font-size: 13px;
   transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }
+select {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #d5deea;
+  border-radius: 8px;
+  outline: none;
+  background: #fbfcfe;
+  color: #182230;
+  font-size: 13px;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+}
 :root[data-theme="dark"] input:not([type="checkbox"]) {
   border-color: #43568e;
   background: rgba(12, 20, 44, .72);
   color: #f8fafc;
 }
+:root[data-theme="dark"] select {
+  border-color: #43568e;
+  background: rgba(12, 20, 44, .72);
+  color: #f8fafc;
+}
 :root[data-theme="dark"] input::placeholder { color: #8292b8; }
-input:not([type="checkbox"]):focus {
+input:not([type="checkbox"]):focus,
+select:focus {
   border-color: #3b82f6;
   background: #fff;
   box-shadow: 0 0 0 3px #dbeafe;
 }
-:root[data-theme="dark"] input:not([type="checkbox"]):focus {
+:root[data-theme="dark"] input:not([type="checkbox"]):focus,
+:root[data-theme="dark"] select:focus {
   border-color: #60a5fa;
   background: rgba(18, 30, 65, .9);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, .24);

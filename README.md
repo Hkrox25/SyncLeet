@@ -31,7 +31,7 @@ These are the reasons SyncLeet may be a better fit for users who prioritize priv
 
 ### Prerequisites
 
-- Google Chrome or another Chromium-based browser
+- Google Chrome, Brave, or another Chromium-based browser
 - A LeetCode account
 - A GitHub repository where you can push solutions
 - A fine-grained GitHub personal access token
@@ -48,10 +48,10 @@ These are the reasons SyncLeet may be a better fit for users who prioritize priv
 
 Do not use a classic token, share the token, or commit it to a repository. If it is exposed, revoke it and create a replacement.
 
-### 2. Load SyncLeet in Chrome
+### 2. Load SyncLeet in Chrome or Brave
 
 1. Clone or download this repository.
-2. Open `chrome://extensions`.
+2. Open `chrome://extensions` in Chrome or `brave://extensions` in Brave.
 3. Enable **Developer mode**.
 4. Click **Load unpacked**.
 5. Select the `extension` directory inside this project.
@@ -74,17 +74,24 @@ Do not use a classic token, share the token, or commit it to a repository. If it
 ### 4. Sync an accepted solution
 
 1. Sign in to the intended LeetCode account.
-2. Keep an authenticated LeetCode tab open.
-3. Solve and submit a problem.
-4. After LeetCode reports **Accepted**, SyncLeet retrieves the submission and pushes it to GitHub.
+2. Keep an authenticated LeetCode tab open. Reload it after enabling or reloading SyncLeet so the content script starts.
+3. SyncLeet incrementally scans your submission history and pushes accepted solutions to GitHub, including submissions made while the extension was disabled or not installed.
 
 No LeetCode username, password, cookie, or separate profile configuration is required. SyncLeet uses the currently authenticated LeetCode browser session.
 
-Solutions are written to:
+Keep an authenticated LeetCode tab open while the initial history catch-up runs. Progress appears in the SyncLeet popup, and the scan resumes if the tab or extension is restarted.
+
+The **File organization** setting controls the directory layout:
 
 ```text
+Difficulty / problem:
 <difficulty>/<problem-number>-<problem-slug>/solution.<language-extension>
+
+Language / difficulty / problem:
+<language>/<difficulty>/<problem-number>-<problem-slug>/solution.<language-extension>
 ```
+
+The first distinct solution uses `solution.<language-extension>`. Further distinct approaches are saved as versioned files in the same directory. SyncLeet fingerprints normalized code (ignoring formatting, comments, and local variable names) to avoid adding the same solution again, including after reinstalling the extension. This is a source-structure heuristic: it cannot reliably determine that two substantially different programs are semantically the same algorithm.
 
 Metadata is optionally written to the same directory as `README.md`.
 
@@ -107,7 +114,8 @@ When you change any extension files, return to `chrome://extensions` and click t
 - LeetCode requests use the existing authenticated page session and stay in the browser.
 - The GitHub token is stored in Chrome extension storage and requests are sent only to `api.github.com`.
 - The extension requests only `storage`, LeetCode, and GitHub API access.
-- Submission IDs are remembered locally to prevent duplicate commits.
+- Submission IDs and history-scan progress are remembered locally so catch-up can resume.
+- Stable solution fingerprints prevent duplicate solution files in the selected GitHub repository.
 - Only accepted submissions are sent to GitHub.
 
 LeetCode can change its GraphQL schema or frontend behavior. If accepted submissions stop syncing, inspect the browser extension service-worker console for the current API response.
@@ -115,8 +123,8 @@ LeetCode can change its GraphQL schema or frontend behavior. If accepted submiss
 ## Troubleshooting
 
 - **Connection test fails:** verify the owner, repository, branch, and that the fine-grained token is restricted to the repository with `Contents: Read and write`.
-- **No solution is synced:** keep an authenticated LeetCode tab open, reload the extension, then submit a new solution. Previously synced submission IDs are intentionally ignored.
-- **A solution is duplicated:** check that only one copy of SyncLeet is loaded in `chrome://extensions`.
+- **History catch-up is not progressing:** keep an authenticated LeetCode tab open and check the popup for the current error or scan progress.
+- **A solution is duplicated:** check that only one copy of SyncLeet is loaded in your browser's extensions page. Identical normalized code is deduplicated; semantically equivalent code with a different structure may be saved as another version.
 
 ## Before publishing
 
