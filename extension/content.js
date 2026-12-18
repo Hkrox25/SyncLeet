@@ -179,6 +179,7 @@ async function checkForAcceptedSubmissions() {
       });
     }
   } catch (error) {
+    if (error?.message?.includes("Extension context invalidated")) return;
     await chrome.storage.local.set({ lastError: error.message });
     console.warn("SyncLeet could not inspect submission history:", error.message);
   } finally {
@@ -192,17 +193,42 @@ function isLeetCodePage() {
 }
 
 async function leetCodeQuery(query, variables = {}) {
+  const csrfToken = getCsrfToken();
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json"
+  };
+  if (csrfToken) headers["X-CSRFToken"] = csrfToken;
+
   const response = await fetch("https://leetcode.com/graphql", {
     method: "POST",
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json"
-    },
+    headers,
     body: JSON.stringify({ query, variables })
   });
-  if (!response.ok) throw new Error(`LeetCode request failed (${response.status})`);
-  const result = await response.json();
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    if (!response.ok) throw new Error(`LeetCode request failed (${response.status})`);
+    throw new Error("LeetCode returned an invalid response.");
+  }
+  if (!result || typeof result !== "object") {
+    throw new Error("LeetCode returned an unexpected response.");
+  }
+  if (!response.ok) {
+    const detail = Array.isArray(result?.errors)
+      ? result.errors.map((item) => item?.message).filter(Boolean).join("; ")
+      : result?.message;
+    throw new Error(`LeetCode request failed (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`);
+  }
   if (result.errors?.length) throw new Error(result.errors[0].message);
   return result;
+}
+
+function getCsrfToken() {
+  const cookie = document.cookie.split(";").map((value) => value.trim())
+    .find((value) => value.startsWith("csrftoken="));
+  return cookie ? cookie.slice("csrftoken=".length) : "";
 }
